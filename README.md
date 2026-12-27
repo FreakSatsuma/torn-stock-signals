@@ -8,7 +8,7 @@ A userscript for [Torn](https://www.torn.com) that shows Buy, Sell or Hold under
 - A strip under each stock with its signal and where the price sits in its 30-day range.
 - Advice when you open a stock: how many shares to sell, what you'd get, and any bonus you'd lose.
 - A Lock link, for stocks you keep for their bonus. Locked stocks get no signals.
-- Settings to change or remove your API key, hide locked stocks from Torn's list, and set the minimum profit for Sell.
+- Settings to change or remove your API key, hide locked stocks from Torn's list, set the minimum profit for Sell, and add bonuses you collected before installing.
 - Your all-time flipping profit, losses and fees, with bonus income listed separately.
 
 ## The rule
@@ -53,7 +53,7 @@ API calls used: `user/stocks`, `user/personalstats`, `torn/stocks`, `torn/{id}/s
 
 - Torn's one-year chart has one price about every 44 hours, so short spikes and dips can be missed.
 - Bonus items are priced at Torn's market value, which may differ from what you sell them for.
-- Bonus income is recorded only when the stock page is open as you collect.
+- Bonus income is recorded only when the stock page is open as you collect. You can type in the value of earlier bonuses in Settings.
 
 ## Tests
 

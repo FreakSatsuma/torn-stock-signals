@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Torn Stock Signals
 // @namespace    torn-stock-signals
-// @version      1.2.0
+// @version      1.2.1
 // @description  Shows Buy, Sell or Hold beside each stock. Read-only: it uses Torn's API and never clicks or trades.
 // @author       FreakSatsuma
 // @license      MIT
@@ -86,6 +86,7 @@
   const income = load('income', { since: Date.now(), list: [] });    // bonuses collected while this script was running
   let expanded = load('expanded', !matchMedia(PHONE).matches);
   let hideLocked = load('hideLocked', false), minProfit = load('minProfit', MIN_PROFIT);
+  let earlier = load('earlier', 0);    // bonuses collected before this script was installed, typed in by the user
   let settingsOpen = false, changingKey = false, market = [], mine = {};
   let stocks = [], message = '', open = null, busy = false, updated = '';
 
@@ -229,7 +230,7 @@
     #tss-panel dt{color:#aaa;font-size:12px} #tss-panel dd{margin:0;font-weight:bold}
     #tss-panel table{border-collapse:collapse;margin-top:8px} #tss-panel th,#tss-panel td{border:1px solid #485048;padding:4px 8px;text-align:left;font-weight:normal} #tss-panel th{color:#aaa}
     #tss-panel .now{font-size:16px;margin:6px 0 8px} #tss-panel h3{font-size:13px;margin:12px 0 0;color:#ddd}
-    #tss-panel input[type=password],#tss-panel select{font:inherit;background:#111;border:1px solid #666;color:#ddd;padding:6px} #tss-panel input[type=password]{width:180px}
+    #tss-panel input:not([type=checkbox]),#tss-panel select{font:inherit;background:#111;border:1px solid #666;color:#ddd;padding:6px} #tss-panel input:not([type=checkbox]){width:180px}
     #tss-panel label{display:flex;align-items:center;gap:8px;flex-wrap:wrap} #tss-panel input[type=checkbox]{width:18px;height:18px;margin:0}
     [data-tss-hidden]{display:none!important}
     .tss-row{padding:3px 12px;border-bottom:1px solid #1c1c1c}
@@ -238,7 +239,7 @@
     .tss-row .track{position:relative;height:12px;margin:0 5px;background:linear-gradient(90deg,#2b5238 20%,transparent 20% 80%,#6a3833 80%),linear-gradient(#666,#666) center/100% 1px no-repeat}
     .tss-row .dot{position:absolute;top:2px;width:8px;height:8px;margin-left:-4px;border-radius:50%;background:currentColor}
     .tss-row .todo{border-left:3px solid;padding:2px 10px;margin:4px 0 6px} .tss-row .todo span{display:block;color:#ddd}
-    @media ${PHONE}{.tss button,#tss-panel summary{min-height:44px;min-width:44px} #tss-panel summary{line-height:44px;margin:0} #tss-panel label{min-height:44px} #tss-panel input[type=password],#tss-panel select{min-height:44px;font-size:16px} .tss-row{padding:0 12px}}`;
+    @media ${PHONE}{.tss button,#tss-panel summary{min-height:44px;min-width:44px} #tss-panel summary{line-height:44px;margin:0} #tss-panel label{min-height:44px} #tss-panel input:not([type=checkbox]),#tss-panel select{min-height:44px;font-size:16px} .tss-row{padding:0 12px}}`;
   document.head.append(css);
 
   const isLocked = (r) => locked.includes(r.id);
@@ -270,7 +271,7 @@
     const month = paying.reduce((n, { perk }) => n + perk.value * 30 / perk.every, 0);
     const since = new Date(income.since).toLocaleDateString([], { day: 'numeric', month: 'short' });
     return `<h3>Bonuses</h3><dl><div><dt>About per month</dt><dd class="buy">${big(month)}</dd></div>
-      <div><dt>Collected since ${esc(since)}</dt><dd>${big(income.list.reduce((n, c) => n + (c.value || 0), 0))}</dd></div>
+      <div><dt>${earlier ? 'Collected in total' : `Collected since ${esc(since)}`}</dt><dd>${big(income.list.reduce((n, c) => n + (c.value || 0), earlier))}</dd></div>
       <div><dt>Collected all time</dt><dd>${totals ? esc(totals.payouts) : '-'} bonuses</dd></div></dl>
       ${held.map((r) => `<p><b>${esc(r.name)}</b> ${payout(r.perk)}<span class="hold">, ${
         r.perk.passive ? 'no cash value' : r.perk.ready ? 'ready to collect' : `ready in ${days(r.perk.left)}`}</span></p>`).join('')}`;
@@ -306,13 +307,14 @@
         : `<p>Saved, ending in ${esc(key.slice(-4))} <button type="button" data-do="change">Change</button> <button type="button" data-do="forget">Remove</button></p>`}
       <h3>Signals</h3><p><label>Sell only if I'd make at least <select data-set="min">${[...new Set([0, 0.005, 0.01, 0.02, 0.05, 0.1, minProfit])].sort((a, b) => a - b)
         .map((n) => `<option value="${n}" ${n === minProfit ? 'selected' : ''}>${+(n * 100).toFixed(1)}%</option>`).join('')}</select> after the fee</label></p>
+      <h3>Earlier bonuses</h3><p><label>Worth collected before you installed this <input type="text" inputmode="numeric" autocomplete="off" data-set="earlier" placeholder="$0" value="${earlier ? usd(earlier) : ''}"></label></p>
       <h3>Locked stocks</h3><p><label><input type="checkbox" data-set="hide" ${hideLocked ? 'checked' : ''}> Hide them from Torn's list</label></p>
       <p class="hold">A hidden stock comes back while its bonus is ready to collect.</p>
       ${kept.length ? kept.map((r) => `<p><b>${esc(r.name)}</b> <button type="button" data-lock="${r.id}" aria-label="Unlock ${esc(r.name)}">Unlock</button></p>`).join('') : '<p class="hold">None locked.</p>'}`;
   }
 
   function drawPanel() {
-    if (panel.contains(document.activeElement) && document.activeElement.matches('input[type=password],select')) return;    // don't wipe a half-typed key
+    if (panel.contains(document.activeElement) && document.activeElement.matches('input:not([type=checkbox]),select')) return;    // don't wipe half-typed text
     if (!key && inPda) {
       panel.innerHTML = `<div class="head"><b>Stock signals</b></div><p class="sell">${esc(message)}</p><p>Check the API key in Torn PDA's settings, then reload this page.</p>`;
       return;
@@ -413,6 +415,11 @@
     e.target.blur();
     if (set === 'hide') save('hideLocked', hideLocked = e.target.checked);
     if (set === 'min') save('minProfit', minProfit = Number(e.target.value));
+    if (set === 'earlier') {
+      const digits = e.target.value.replace(/[$,\s]/g, '');
+      message = /^\d{0,15}$/.test(digits) ? '' : 'Earlier bonuses needs a whole dollar amount, like 5,000,000.';
+      if (!message) save('earlier', earlier = Number(digits));
+    }
     update();
   });
   panel.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.type === 'password') panel.querySelector('[data-do=key]').click(); });
