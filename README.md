@@ -43,17 +43,19 @@ Add the script in PDA's userscript settings. It uses the API key already set in 
 | Key storage and sharing | Only on your device, sent only to api.torn.com |
 | Key access level | Limited |
 
+**Optional import:** to add up bonuses from before you installed the script, Settings can read your stock bonus logs once. That needs a **Full Access** key, which isn't saved and is sent only to api.torn.com. Only the total is kept. You can delete the key in Torn afterwards.
+
 The script contains no API key. Everyone who installs it uses their own, and it sends nothing to the author.
 
 In a browser, your script manager stores the data. Torn PDA stores it with the Torn page, where your other scripts could read your saved prices, totals and locks. The script never saves your key there.
 
-API calls used: `user/stocks`, `user/personalstats`, `torn/stocks`, `torn/{id}/stocks` and `torn/items`.
+API calls used: `user/stocks`, `user/personalstats`, `torn/stocks`, `torn/{id}/stocks` and `torn/items`, plus `user/log` for the optional import.
 
 ## Limits
 
 - Torn's one-year chart has one price about every 44 hours, so short spikes and dips can be missed.
 - Bonus items are priced at Torn's market value, which may differ from what you sell them for.
-- Bonus income is recorded only when the stock page is open as you collect. You can type in the value of earlier bonuses in Settings.
+- Bonus income is recorded only when the stock page is open as you collect. For earlier ones, type in their value in Settings or import them from your logs.
 
 ## Tests
 

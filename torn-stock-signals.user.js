@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Torn Stock Signals
 // @namespace    torn-stock-signals
-// @version      1.2.1
+// @version      1.3.0
 // @description  Shows Buy, Sell or Hold beside each stock. Read-only: it uses Torn's API and never clicks or trades.
 // @author       FreakSatsuma
 // @license      MIT
@@ -53,7 +53,19 @@
     return item ? { qty: Number(item[1]), item: item[2] } : {};
   }
 
-  if (typeof window === 'undefined') { module.exports = { signal, backtest, parsePayout, WINDOW }; return; }    // for tests in Node
+  // Log entries hold { money } or { item: { id: quantity } }; energy, points and the like have no cash value here.
+  function bonusTotal(entries, priceOf) {
+    let value = 0, unpriced = 0;
+    for (const { data } of entries) {
+      const items = Object.entries(data.item || {});
+      if (data.money) value += data.money;
+      else if (items.length && items.every(([id]) => priceOf[id])) value += items.reduce((n, [id, qty]) => n + qty * priceOf[id], 0);
+      else unpriced++;
+    }
+    return { count: entries.length, value, unpriced };
+  }
+
+  if (typeof window === 'undefined') { module.exports = { signal, backtest, parsePayout, bonusTotal, WINDOW }; return; }    // for tests in Node
 
   const REFRESH = 60e3, DAY = 864e5, HOUR = 36e5;
   // Torn PDA keeps every script's data in one shared place, so each name needs a prefix.
@@ -83,11 +95,11 @@
   let totals = load('totals', null);      // { at, ...Torn's lifetime numbers }
   let prices = load('prices', { at: 0, by: {} });    // market value of the items bonuses pay out
   const seen = load('seen', {});                     // stock id -> was its bonus ready last time we looked
-  const income = load('income', { since: Date.now(), list: [] });    // bonuses collected while this script was running
+  let income = load('income', { since: Date.now(), list: [] });    // bonuses collected while this script was running
   let expanded = load('expanded', !matchMedia(PHONE).matches);
   let hideLocked = load('hideLocked', false), minProfit = load('minProfit', MIN_PROFIT);
-  let earlier = load('earlier', 0);    // bonuses collected before this script was installed, typed in by the user
-  let settingsOpen = false, changingKey = false, market = [], mine = {};
+  let earlier = load('earlier', 0);    // value of bonuses from before `income` starts, typed in or imported
+  let settingsOpen = false, changingKey = false, importing = '', importNote = '', market = [], mine = {};    // importing: '', 'form' or 'busy'
   let stocks = [], message = '', open = null, busy = false, updated = '';
 
   function request(path, params = {}) {
@@ -212,6 +224,40 @@
     refresh();
   }
 
+  // One-time: values every stock bonus in the player's logs. The key is only ever held in this call.
+  async function importBonuses(fullKey) {
+    importing = 'busy';
+    importNote = 'Reading your bonus logs...';
+    draw();
+    try {
+      const found = new Map(), limit = 100;
+      for (let to = Math.floor(Date.now() / 1000), more = true; more;) {
+        const { log } = await request('user/log', { key: fullKey, log: '5530,5531,5532,5533,5534,5535,5536,5537', limit, to, sort: 'desc' });
+        const before = found.size;
+        for (const e of log) { found.set(e.id, e); to = Math.min(to, e.timestamp); }
+        more = log.length >= limit && found.size > before;
+        if (more) await sleep(1000);
+      }
+      const priceOf = Object.fromEntries((await request('torn/items')).items.map((i) => [i.id, i.value.market_price]));
+      const { count, value, unpriced } = bonusTotal([...found.values()], priceOf);
+      importing = '';
+      importNote = 'No stock bonuses found in those logs. Nothing was changed.';
+      if (count) {
+        // The logs include what this script recorded, so start recording again from now.
+        save('earlier', earlier = value);
+        save('income', income = { since: Date.now(), list: [] });
+        for (const id in seen) delete seen[id];
+        save('seen', seen);
+        importNote = `Added ${count} bonus${count === 1 ? '' : 'es'} worth ${usd(value)} at today's prices.${unpriced ? ` ${unpriced} had no cash value.` : ''} The key was not saved.`;
+      }
+    } catch (e) {
+      importing = 'form';
+      importNote = e.code === 16 ? "That key can't read your logs. It needs Full Access." : e.code ? `${e.message}.` : "Couldn't read your logs from Torn. Try again.";
+      importNote += ' Nothing was changed, and the key was not saved.';
+    }
+    draw();
+  }
+
   function forgetKey() { key = ''; GM_deleteValue('tss-key'); }
 
   // ---------- display ----------
@@ -298,16 +344,25 @@
   panel.className = 'tss';
   const strips = new Map();    // stock id -> its strip under Torn's row
 
-  const keyForm = (extra = '') => `<p><input type="password" aria-label="Torn API key" autocomplete="off"> <button type="button" data-do="key">Save key</button>${extra}</p>`;
+  const keyForm = (extra = '', action = 'key', label = 'Save key') => `<p><input type="password" aria-label="Torn API key" autocomplete="off"> <button type="button" data-do="${action}">${label}</button>${extra}</p>`;
+  const cancel = ' <button type="button" data-do="cancel">Cancel</button>';
+  const table = (rows) => `<table>${rows.map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('')}</table>`;
+
+  function importBox() {
+    return `${importNote ? `<p role="status">${esc(importNote)}</p>` : ''}${importing === 'busy' ? '' : importing !== 'form' ? '<p><button type="button" data-do="import">Import from my logs</button></p>'
+      : `<p>Paste a Full Access API key. It's used once to read your stock bonus logs, then forgotten. You can delete it in Torn afterwards.</p>${keyForm(cancel, 'runImport', 'Import')}
+        ${table([['Data storage', 'Only the total, on this device'], ['Data sharing', 'Nobody'], ['Purpose', 'Competitive advantage: adding up your past stock bonuses'],
+          ['Key storage', 'Not stored, sent only to api.torn.com'], ['Key access level', 'Full']])}`}`;
+  }
 
   function settings() {
     const kept = stocks.filter(isLocked);
     return `<h3>API key</h3>${inPda ? "<p>Uses the key from Torn PDA. To change it, edit this script's API key or your main key in PDA's settings.</p>"
-      : changingKey ? `<p>Paste a Limited Access API key. Your current key stays until Torn accepts the new one.</p>${keyForm(' <button type="button" data-do="cancel">Cancel</button>')}`
+      : changingKey ? `<p>Paste a Limited Access API key. Your current key stays until Torn accepts the new one.</p>${keyForm(cancel)}`
         : `<p>Saved, ending in ${esc(key.slice(-4))} <button type="button" data-do="change">Change</button> <button type="button" data-do="forget">Remove</button></p>`}
       <h3>Signals</h3><p><label>Sell only if I'd make at least <select data-set="min">${[...new Set([0, 0.005, 0.01, 0.02, 0.05, 0.1, minProfit])].sort((a, b) => a - b)
         .map((n) => `<option value="${n}" ${n === minProfit ? 'selected' : ''}>${+(n * 100).toFixed(1)}%</option>`).join('')}</select> after the fee</label></p>
-      <h3>Earlier bonuses</h3><p><label>Worth collected before you installed this <input type="text" inputmode="numeric" autocomplete="off" data-set="earlier" placeholder="$0" value="${earlier ? usd(earlier) : ''}"></label></p>
+      <h3>Earlier bonuses</h3><p><label>Worth collected before you installed this <input type="text" inputmode="numeric" autocomplete="off" data-set="earlier" placeholder="$0" value="${earlier ? usd(earlier) : ''}"></label></p>${importBox()}
       <h3>Locked stocks</h3><p><label><input type="checkbox" data-set="hide" ${hideLocked ? 'checked' : ''}> Hide them from Torn's list</label></p>
       <p class="hold">A hidden stock comes back while its bonus is ready to collect.</p>
       ${kept.length ? kept.map((r) => `<p><b>${esc(r.name)}</b> <button type="button" data-lock="${r.id}" aria-label="Unlock ${esc(r.name)}">Unlock</button></p>`).join('') : '<p class="hold">None locked.</p>'}`;
@@ -323,9 +378,9 @@
       panel.innerHTML = `<div class="head"><b>Stock signals</b></div>${message ? `<p class="sell">${esc(message)}</p>` : ''}
         <p>Paste a Limited Access API key.</p>
         ${keyForm()}
-        <table>${[['Data storage', 'Only on this device'], ['Data sharing', 'Nobody'],
+        ${table([['Data storage', 'Only on this device'], ['Data sharing', 'Nobody'],
           ['Purpose', 'Competitive advantage: your own stock signals and profit totals'], ['Key storage', 'Only on this device, sent only to api.torn.com'],
-          ['Key access level', 'Limited']].map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('')}</table>`;
+          ['Key access level', 'Limited']])}`;
       return;
     }
     const links = (a) => stocks.filter((r) => r.action === a && !isLocked(r))
@@ -385,14 +440,17 @@
     e.stopPropagation();
     const d = e.target.closest('button')?.dataset;
     if (!d) return;
-    if (d.do === 'key') {
+    if (d.do === 'key' || d.do === 'runImport') {
       const input = panel.querySelector('input[type=password]'), value = input.value.trim();
       input.blur();    // the panel doesn't redraw while the box has focus
-      if (/^[a-z0-9]{16}$/i.test(value)) return changeKey(value);
-      message = `A Torn key is 16 letters and numbers. That was ${value.length} characters.`;
+      if (/^[a-z0-9]{16}$/i.test(value)) return d.do === 'key' ? changeKey(value) : importBonuses(value);
+      const wrong = `A Torn key is 16 letters and numbers. That was ${value.length} characters.`;
+      if (d.do === 'key') message = wrong;
+      else importNote = wrong;
     }
-    if (d.do === 'change') { changingKey = true; message = ''; }
-    if (d.do === 'cancel') { changingKey = false; message = ''; }
+    if (d.do === 'change') { changingKey = true; message = ''; if (importing === 'form') importing = importNote = ''; }    // one key box at a time
+    if (d.do === 'import') { importing = 'form'; importNote = ''; changingKey = false; }
+    if (d.do === 'cancel') { changingKey = false; message = importing = importNote = ''; }
     if (d.do === 'forget') { forgetKey(); changingKey = false; message = ''; }
     if (d.lock) {
       const id = Number(d.lock);
@@ -422,7 +480,7 @@
     }
     update();
   });
-  panel.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.type === 'password') panel.querySelector('[data-do=key]').click(); });
+  panel.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.type === 'password') e.target.parentElement.querySelector('button').click(); });
   document.addEventListener('click', (e) => {
     const strip = e.target.closest('.tss-row');
     if (strip) return onClick(e);
