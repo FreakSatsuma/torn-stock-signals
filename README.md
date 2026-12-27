@@ -23,7 +23,7 @@ The rule bets that prices bounce back. There is no stop-loss, so a stock that ke
 ## Install
 
 1. Install a userscript manager such as [Tampermonkey](https://www.tampermonkey.net).
-2. Open [the script](https://github.com/FreakSatsuma/torn-stock-signals/raw/main/torn-stock-signals.user.js) and confirm the install.
+2. Install it from [Greasy Fork](https://greasyfork.org/en/scripts/613180-torn-stock-signals).
 3. Open Torn's stock market and paste a **Limited Access** API key into the panel.
 
 The first load takes about a minute while it fetches a year of prices. After that it does so once a day, and refreshes current prices every minute while the page is in view.

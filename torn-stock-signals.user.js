@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Torn Stock Signals
 // @namespace    torn-stock-signals
-// @version      1.1.1
+// @version      1.1.2
 // @description  Shows Buy, Sell or Hold beside each stock. Read-only: it uses Torn's API and never clicks or trades.
 // @author       FreakSatsuma
 // @license      MIT
