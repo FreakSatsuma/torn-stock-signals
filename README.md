@@ -8,12 +8,13 @@ A userscript for [Torn](https://www.torn.com) that shows Buy, Sell or Hold under
 - A strip under each stock with its signal and where the price sits in its 30-day range.
 - Advice when you open a stock: how many shares to sell, what you'd get, and any bonus you'd lose.
 - A Lock link, for stocks you keep for their bonus. Locked stocks get no signals.
+- Settings to change or remove your API key, hide locked stocks from Torn's list, and set the minimum profit for Sell.
 - Your all-time flipping profit, losses and fees, with bonus income listed separately.
 
 ## The rule
 
 - **Buy:** the price is in the bottom 20% of its 30-day range.
-- **Sell:** you own it, the price is in the top 20%, and you'd make at least 1% after Torn's 0.1% sell fee.
+- **Sell:** you own it, the price is in the top 20%, and you'd make at least 1% after Torn's 0.1% sell fee. You can change the 1% in Settings.
 - **Hold:** anything else.
 
 Opening a Buy shows what the rule would have returned on that stock over the past year, next to buying once and keeping it.

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Torn Stock Signals
 // @namespace    torn-stock-signals
-// @version      1.1.3
+// @version      1.2.0
 // @description  Shows Buy, Sell or Hold beside each stock. Read-only: it uses Torn's API and never clicks or trades.
 // @author       FreakSatsuma
 // @license      MIT
@@ -20,24 +20,24 @@
 
   const FEE = 0.001, MIN_PROFIT = 0.01, WINDOW = 30 * 86400, LOW = 0.2, HIGH = 0.8, MIN_POINTS = 10;
 
-  function signal(prices, price, cost) {
+  function signal(prices, price, cost, min = MIN_PROFIT) {
     const all = [...prices, price], lo = Math.min(...all), hi = Math.max(...all);
     if (prices.length < MIN_POINTS || lo === hi) return { action: 'NONE', pos: null };
     const pos = (price - lo) / (hi - lo);
     if (pos <= LOW) return { action: 'BUY', pos };
-    if (cost !== null && pos >= HIGH && price * (1 - FEE) >= cost * (1 + MIN_PROFIT)) return { action: 'SELL', pos };
+    if (cost !== null && pos >= HIGH && price * (1 - FEE) >= cost * (1 + min)) return { action: 'SELL', pos };
     return { action: 'HOLD', pos };
   }
 
   // history: [[seconds, price], ...] oldest first
-  function backtest(history) {
+  function backtest(history, min) {
     const start = history.findIndex(([t]) => t >= history[0][0] + WINDOW);
     if (start < 0) return null;
     let money = 1, cost = null, left = 0;
     for (let i = start; i < history.length; i++) {
       const [t, price] = history[i];
       while (history[left][0] < t - WINDOW) left++;
-      const { action } = signal(history.slice(left, i + 1).map((h) => h[1]), price, cost);
+      const { action } = signal(history.slice(left, i + 1).map((h) => h[1]), price, cost, min);
       if (action === 'BUY' && cost === null) cost = price;
       else if (action === 'SELL') { money *= price * (1 - FEE) / cost; cost = null; }
     }
@@ -85,10 +85,12 @@
   const seen = load('seen', {});                     // stock id -> was its bonus ready last time we looked
   const income = load('income', { since: Date.now(), list: [] });    // bonuses collected while this script was running
   let expanded = load('expanded', !matchMedia(PHONE).matches);
+  let hideLocked = load('hideLocked', false), minProfit = load('minProfit', MIN_PROFIT);
+  let settingsOpen = false, changingKey = false, market = [], mine = {};
   let stocks = [], message = '', open = null, busy = false, updated = '';
 
   function request(path, params = {}) {
-    const url = `https://api.torn.com/v2/${path}?${new URLSearchParams({ ...params, key })}`;
+    const url = `https://api.torn.com/v2/${path}?${new URLSearchParams({ key, ...params })}`;
     return new Promise((resolve, reject) => {
       const fail = () => reject(new Error("Couldn't reach Torn's API. Trying again in a minute."));
       GM_xmlhttpRequest({
@@ -141,23 +143,24 @@
       id: s.id, name: s.acronym, price, shares,
       profit: cost === null ? null : price * (1 - FEE) / cost - 1,
       cost, perk: shares && mine.bonus.increment ? perkOf(s, mine) : null,
-      test: past.length ? backtest(past) : null,
-      ...signal(past.filter(([t]) => t >= from).map((h) => h[1]), price, cost),
+      test: past.length ? backtest(past, minProfit) : null,
+      ...signal(past.filter(([t]) => t >= from).map((h) => h[1]), price, cost, minProfit),
     };
+  }
+
+  function update() {
+    stocks = market.map((s) => judge(s, mine[s.id])).sort((a, b) => a.name.localeCompare(b.name));
+    draw();
   }
 
   async function refresh() {
     if (!key || busy || document.hidden) return;
     busy = true;
     try {
-      const mine = {};
-      for (const s of (await request('user/stocks')).stocks) mine[s.id] = s;
-      const market = (await request('torn/stocks')).stocks;
+      const owned = Object.fromEntries((await request('user/stocks')).stocks.map((s) => [s.id, s]));
+      market = (await request('torn/stocks')).stocks;
+      mine = owned;
       await getPrices(market, mine);
-      const update = () => {
-        stocks = market.map((s) => judge(s, mine[s.id])).sort((a, b) => a.name.localeCompare(b.name));
-        draw();
-      };
       if (!totals || Date.now() - totals.at > HOUR) {
         const t = (await request('user/personalstats', { cat: 'investments' })).personalstats.investments.stocks;
         save('totals', totals = { at: Date.now(), ...t });
@@ -189,6 +192,25 @@
     }
   }
 
+  // The old key stays until Torn accepts the new one.
+  async function changeKey(value) {
+    message = 'Checking the key...';
+    draw();
+    try {
+      await request('user/stocks', { key: value });
+    } catch (e) {
+      message = e.code === 16 ? 'That key needs Limited Access or higher. It was not saved.'
+        : e.code ? `${e.message}. That key was not saved.` : "Couldn't reach Torn to check the key, so it was not saved. Try again.";
+      return draw();
+    }
+    save('key', key = value);
+    changingKey = false;
+    totals = null;
+    message = 'Key saved.';
+    draw();
+    refresh();
+  }
+
   function forgetKey() { key = ''; GM_deleteValue('tss-key'); }
 
   // ---------- display ----------
@@ -207,14 +229,16 @@
     #tss-panel dt{color:#aaa;font-size:12px} #tss-panel dd{margin:0;font-weight:bold}
     #tss-panel table{border-collapse:collapse;margin-top:8px} #tss-panel th,#tss-panel td{border:1px solid #485048;padding:4px 8px;text-align:left;font-weight:normal} #tss-panel th{color:#aaa}
     #tss-panel .now{font-size:16px;margin:6px 0 8px} #tss-panel h3{font-size:13px;margin:12px 0 0;color:#ddd}
-    #tss-panel input{background:#111;border:1px solid #666;color:#ddd;padding:6px;width:180px}
+    #tss-panel input[type=password],#tss-panel select{font:inherit;background:#111;border:1px solid #666;color:#ddd;padding:6px} #tss-panel input[type=password]{width:180px}
+    #tss-panel label{display:flex;align-items:center;gap:8px;flex-wrap:wrap} #tss-panel input[type=checkbox]{width:18px;height:18px;margin:0}
+    [data-tss-hidden]{display:none!important}
     .tss-row{padding:3px 12px;border-bottom:1px solid #1c1c1c}
     .tss-row .bar{display:grid;grid-template-columns:52px minmax(0,1fr) 54px;gap:10px;align-items:center}
     .tss-row .what{text-align:left;text-decoration:none;font-weight:bold;padding-left:0;color:inherit}
     .tss-row .track{position:relative;height:12px;margin:0 5px;background:linear-gradient(90deg,#2b5238 20%,transparent 20% 80%,#6a3833 80%),linear-gradient(#666,#666) center/100% 1px no-repeat}
     .tss-row .dot{position:absolute;top:2px;width:8px;height:8px;margin-left:-4px;border-radius:50%;background:currentColor}
     .tss-row .todo{border-left:3px solid;padding:2px 10px;margin:4px 0 6px} .tss-row .todo span{display:block;color:#ddd}
-    @media ${PHONE}{.tss button,#tss-panel summary{min-height:44px;min-width:44px} #tss-panel summary{line-height:44px;margin:0} #tss-panel input{min-height:44px;font-size:16px} .tss-row{padding:0 12px}}`;
+    @media ${PHONE}{.tss button,#tss-panel summary{min-height:44px;min-width:44px} #tss-panel summary{line-height:44px;margin:0} #tss-panel label{min-height:44px} #tss-panel input[type=password],#tss-panel select{min-height:44px;font-size:16px} .tss-row{padding:0 12px}}`;
   document.head.append(css);
 
   const isLocked = (r) => locked.includes(r.id);
@@ -265,7 +289,7 @@
     }
     if (!r.shares) return ['Do nothing', "Price isn't near its 30-day low."];
     return ['Keep your shares', (r.profit === null ? '' : `${pct(r.profit)} after the fee. `) +
-      (r.pos < HIGH ? "Price isn't near its 30-day high yet." : 'Sell needs at least 1%.')];
+      (r.pos < HIGH ? "Price isn't near its 30-day high yet." : `Sell needs at least ${+(minProfit * 100).toFixed(1)}%.`)];
   }
 
   const panel = document.createElement('section');
@@ -273,8 +297,22 @@
   panel.className = 'tss';
   const strips = new Map();    // stock id -> its strip under Torn's row
 
+  const keyForm = (extra = '') => `<p><input type="password" aria-label="Torn API key" autocomplete="off"> <button type="button" data-do="key">Save key</button>${extra}</p>`;
+
+  function settings() {
+    const kept = stocks.filter(isLocked);
+    return `<h3>API key</h3>${inPda ? "<p>Uses the key from Torn PDA. To change it, edit this script's API key or your main key in PDA's settings.</p>"
+      : changingKey ? `<p>Paste a Limited Access API key. Your current key stays until Torn accepts the new one.</p>${keyForm(' <button type="button" data-do="cancel">Cancel</button>')}`
+        : `<p>Saved, ending in ${esc(key.slice(-4))} <button type="button" data-do="change">Change</button> <button type="button" data-do="forget">Remove</button></p>`}
+      <h3>Signals</h3><p><label>Sell only if I'd make at least <select data-set="min">${[...new Set([0, 0.005, 0.01, 0.02, 0.05, 0.1, minProfit])].sort((a, b) => a - b)
+        .map((n) => `<option value="${n}" ${n === minProfit ? 'selected' : ''}>${+(n * 100).toFixed(1)}%</option>`).join('')}</select> after the fee</label></p>
+      <h3>Locked stocks</h3><p><label><input type="checkbox" data-set="hide" ${hideLocked ? 'checked' : ''}> Hide them from Torn's list</label></p>
+      <p class="hold">A hidden stock comes back while its bonus is ready to collect.</p>
+      ${kept.length ? kept.map((r) => `<p><b>${esc(r.name)}</b> <button type="button" data-lock="${r.id}" aria-label="Unlock ${esc(r.name)}">Unlock</button></p>`).join('') : '<p class="hold">None locked.</p>'}`;
+  }
+
   function drawPanel() {
-    if (panel.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;    // don't wipe a half-typed key
+    if (panel.contains(document.activeElement) && document.activeElement.matches('input[type=password],select')) return;    // don't wipe a half-typed key
     if (!key && inPda) {
       panel.innerHTML = `<div class="head"><b>Stock signals</b></div><p class="sell">${esc(message)}</p><p>Check the API key in Torn PDA's settings, then reload this page.</p>`;
       return;
@@ -282,7 +320,7 @@
     if (!key) {
       panel.innerHTML = `<div class="head"><b>Stock signals</b></div>${message ? `<p class="sell">${esc(message)}</p>` : ''}
         <p>Paste a Limited Access API key.</p>
-        <p><input type="password" aria-label="Torn API key" autocomplete="off"> <button type="button" data-do="key">Save key</button></p>
+        ${keyForm()}
         <table>${[['Data storage', 'Only on this device'], ['Data sharing', 'Nobody'],
           ['Purpose', 'Competitive advantage: your own stock signals and profit totals'], ['Key storage', 'Only on this device, sent only to api.torn.com'],
           ['Key access level', 'Limited']].map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('')}</table>`;
@@ -293,10 +331,10 @@
     panel.innerHTML = `<div class="head"><b>Stock signals</b><span class="hold">${updated && `Updated ${esc(updated)}`}</span></div>
       ${message ? `<p>${esc(message)}</p>` : ''}
       ${stocks.length ? `${stocks.every((r) => r.test) ? `<p class="now">${summary()}</p>` : ''}<div class="line"><b class="sell">Sell</b>${links('SELL')}</div><div class="line"><b class="buy">Buy</b>${links('BUY')}</div>` : ''}
-      <details ${expanded ? 'open' : ''}><summary>Profits and key</summary>${totals ? `<h3>Flipping, all time</h3><dl>${[['Profit on sales', totals.profits], ['Loss on sales', totals.losses],
+      <details data-part="profits" ${expanded ? 'open' : ''}><summary>Profits</summary>${totals ? `<h3>Flipping, all time</h3><dl>${[['Profit on sales', totals.profits], ['Loss on sales', totals.losses],
         ['Sell fees', totals.fees], ['Net after fees', totals.net_profits]].map(([k, v]) => `<div><dt>${k}</dt><dd>${big(v)}</dd></div>`).join('')}</dl>` : ''}
-        ${stocks.length ? bonuses() : ''}
-        ${!inPda ? '<p><button type="button" data-do="forget">Remove API key</button></p>' : ''}</details>`;
+        ${stocks.length ? bonuses() : ''}</details>
+      <details data-part="settings" ${settingsOpen ? 'open' : ''}><summary>Settings</summary>${settings()}</details>`;
   }
 
   function drawStrip(r) {
@@ -331,7 +369,13 @@
     }
     for (const row of document.querySelectorAll(ROW)) {
       const r = stockOf(row), strip = r && strips.get(r.id);
-      if (strip && row.nextElementSibling !== strip) row.after(strip);
+      if (!strip) continue;
+      if (row.nextElementSibling !== strip) row.after(strip);
+      // Keep a stock visible while its bonus is ready or Torn's buy/sell box is open below it.
+      const next = strip.nextElementSibling, boxOpen = next && !next.matches(ROW);
+      const hide = hideLocked && isLocked(r) && !r.perk?.ready && !boxOpen;
+      row.toggleAttribute('data-tss-hidden', hide);
+      strip.toggleAttribute('data-tss-hidden', hide);
     }
   }
 
@@ -340,13 +384,14 @@
     const d = e.target.closest('button')?.dataset;
     if (!d) return;
     if (d.do === 'key') {
-      const value = panel.querySelector('input').value.trim();
-      if (!/^[a-z0-9]{16}$/i.test(value)) message = `A Torn key is 16 letters and numbers. That was ${value.length} characters.`;
-      else { key = value; save('key', key); message = 'Loading...'; }
-      draw();
-      return refresh();
+      const input = panel.querySelector('input[type=password]'), value = input.value.trim();
+      input.blur();    // the panel doesn't redraw while the box has focus
+      if (/^[a-z0-9]{16}$/i.test(value)) return changeKey(value);
+      message = `A Torn key is 16 letters and numbers. That was ${value.length} characters.`;
     }
-    if (d.do === 'forget') { forgetKey(); message = ''; }
+    if (d.do === 'change') { changingKey = true; message = ''; }
+    if (d.do === 'cancel') { changingKey = false; message = ''; }
+    if (d.do === 'forget') { forgetKey(); changingKey = false; message = ''; }
     if (d.lock) {
       const id = Number(d.lock);
       locked = locked.includes(id) ? locked.filter((n) => n !== id) : [...locked, id];
@@ -358,8 +403,19 @@
     if (d.go) strips.get(open)?.scrollIntoView({ block: 'center' });
   }
   panel.addEventListener('click', onClick);
-  panel.addEventListener('toggle', (e) => { expanded = e.target.open; save('expanded', expanded); }, true);
-  panel.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') panel.querySelector('[data-do=key]').click(); });
+  panel.addEventListener('toggle', (e) => {
+    if (e.target.dataset.part === 'settings') settingsOpen = e.target.open;
+    else save('expanded', expanded = e.target.open);
+  }, true);
+  panel.addEventListener('change', (e) => {
+    const { set } = e.target.dataset;
+    if (!set) return;
+    e.target.blur();
+    if (set === 'hide') save('hideLocked', hideLocked = e.target.checked);
+    if (set === 'min') save('minProfit', minProfit = Number(e.target.value));
+    update();
+  });
+  panel.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.type === 'password') panel.querySelector('[data-do=key]').click(); });
   document.addEventListener('click', (e) => {
     const strip = e.target.closest('.tss-row');
     if (strip) return onClick(e);

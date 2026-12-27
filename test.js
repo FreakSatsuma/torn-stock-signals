@@ -8,6 +8,7 @@ assert.equal(signal(range, 105, null).action, 'HOLD');
 assert.equal(signal(range, 109, null).action, 'HOLD');      // not owned, nothing to sell
 assert.equal(signal(range, 109, 100).action, 'SELL');
 assert.equal(signal(range, 109, 108).action, 'HOLD');       // a gain, but under 1% after the fee
+assert.equal(signal(range, 109, 108, 0).action, 'SELL');    // minimum profit set to 0%
 assert.equal(signal([100, 110], 100, null).action, 'NONE'); // too few prices
 assert.equal(signal(Array(10).fill(100), 100, null).action, 'NONE');
 
