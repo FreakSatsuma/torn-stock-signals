@@ -28,17 +28,23 @@ The rule bets that prices bounce back. There is no stop-loss, so a stock that ke
 
 The first load takes about a minute while it fetches a year of prices. After that it does so once a day, and refreshes current prices every minute while the page is in view.
 
-Written with Torn PDA in mind, but not tested there yet.
+### Torn PDA
+
+Add the script in PDA's userscript settings. It uses the API key already set in PDA, so there's nothing to paste. It has been tested with PDA's script handler, but not yet in the app itself.
 
 ## Your API key and data
 
 | | |
 |---|---|
-| Data storage | Only on your device, in your script manager |
+| Data storage | Only on your device |
 | Data sharing | Nobody |
 | Purpose of use | Competitive advantage: your own stock signals and profit totals |
 | Key storage and sharing | Only on your device, sent only to api.torn.com |
 | Key access level | Limited |
+
+The script contains no API key. Everyone who installs it uses their own, and it sends nothing to the author.
+
+In a browser, your script manager stores the data. Torn PDA stores it with the Torn page, where your other scripts could read your saved prices, totals and locks. The script never saves your key there.
 
 API calls used: `user/stocks`, `user/personalstats`, `torn/stocks`, `torn/{id}/stocks` and `torn/items`.
 

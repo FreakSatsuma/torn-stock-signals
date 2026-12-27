@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Torn Stock Signals
 // @namespace    torn-stock-signals
-// @version      1.1.2
+// @version      1.1.3
 // @description  Shows Buy, Sell or Hold beside each stock. Read-only: it uses Torn's API and never clicks or trades.
 // @author       FreakSatsuma
 // @license      MIT
@@ -56,8 +56,9 @@
   if (typeof window === 'undefined') { module.exports = { signal, backtest, parsePayout, WINDOW }; return; }    // for tests in Node
 
   const REFRESH = 60e3, DAY = 864e5, HOUR = 36e5;
-  const load = (k, def) => { try { return JSON.parse(GM_getValue(k, 'null')) ?? def; } catch { return def; } };
-  const save = (k, v) => GM_setValue(k, JSON.stringify(v));
+  // Torn PDA keeps every script's data in one shared place, so each name needs a prefix.
+  const load = (k, def) => { try { return JSON.parse(GM_getValue('tss-' + k, 'null')) ?? def; } catch { return def; } };
+  const save = (k, v) => GM_setValue('tss-' + k, JSON.stringify(v));
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
   const usd = (n, o) => (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString('en-US', { maximumFractionDigits: 2, ...o });
@@ -65,15 +66,25 @@
   const pct = (n) => (n > 0 ? '+' : '') + (n * 100).toFixed(1) + '%';
 
   // Torn PDA replaces this text with the app's own key; elsewhere the # signs remain.
-  const pdaKey = '###PDA-APIKEY###';
-  let key = pdaKey.includes('#') ? load('key', '') : pdaKey;
+  const pdaKey = '###PDA-APIKEY###', inPda = !pdaKey.includes('#');
+  // Move data saved before 1.1.3 to the new names. Not in PDA, where the old names may be another script's.
+  if (!inPda) {
+    for (const k of ['key', 'locked', 'history', 'totals', 'prices', 'seen', 'income', 'expanded']) {
+      const old = GM_getValue(k, null);
+      if (old === null) continue;
+      if (GM_getValue('tss-' + k, null) === null) GM_setValue('tss-' + k, old);
+      GM_deleteValue(k);
+    }
+  }
+  const PHONE = '(pointer:coarse),(max-width:600px)';
+  let key = inPda ? pdaKey : load('key', '');
   let locked = load('locked', []);
   const history = load('history', {});    // stock id -> { at, points }
   let totals = load('totals', null);      // { at, ...Torn's lifetime numbers }
   let prices = load('prices', { at: 0, by: {} });    // market value of the items bonuses pay out
   const seen = load('seen', {});                     // stock id -> was its bonus ready last time we looked
   const income = load('income', { since: Date.now(), list: [] });    // bonuses collected while this script was running
-  let expanded = load('expanded', true);
+  let expanded = load('expanded', !matchMedia(PHONE).matches);
   let stocks = [], message = '', open = null, busy = false, updated = '';
 
   function request(path, params = {}) {
@@ -178,7 +189,7 @@
     }
   }
 
-  function forgetKey() { key = ''; GM_deleteValue('key'); }
+  function forgetKey() { key = ''; GM_deleteValue('tss-key'); }
 
   // ---------- display ----------
 
@@ -202,7 +213,8 @@
     .tss-row .what{text-align:left;text-decoration:none;font-weight:bold;padding-left:0;color:inherit}
     .tss-row .track{position:relative;height:12px;margin:0 5px;background:linear-gradient(90deg,#2b5238 20%,transparent 20% 80%,#6a3833 80%),linear-gradient(#666,#666) center/100% 1px no-repeat}
     .tss-row .dot{position:absolute;top:2px;width:8px;height:8px;margin-left:-4px;border-radius:50%;background:currentColor}
-    .tss-row .todo{border-left:3px solid;padding:2px 10px;margin:4px 0 6px} .tss-row .todo span{display:block;color:#ddd}`;
+    .tss-row .todo{border-left:3px solid;padding:2px 10px;margin:4px 0 6px} .tss-row .todo span{display:block;color:#ddd}
+    @media ${PHONE}{.tss button,#tss-panel summary{min-height:44px;min-width:44px} #tss-panel summary{line-height:44px;margin:0} #tss-panel input{min-height:44px;font-size:16px} .tss-row{padding:0 12px}}`;
   document.head.append(css);
 
   const isLocked = (r) => locked.includes(r.id);
@@ -263,11 +275,15 @@
 
   function drawPanel() {
     if (panel.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;    // don't wipe a half-typed key
+    if (!key && inPda) {
+      panel.innerHTML = `<div class="head"><b>Stock signals</b></div><p class="sell">${esc(message)}</p><p>Check the API key in Torn PDA's settings, then reload this page.</p>`;
+      return;
+    }
     if (!key) {
       panel.innerHTML = `<div class="head"><b>Stock signals</b></div>${message ? `<p class="sell">${esc(message)}</p>` : ''}
         <p>Paste a Limited Access API key.</p>
         <p><input type="password" aria-label="Torn API key" autocomplete="off"> <button type="button" data-do="key">Save key</button></p>
-        <table>${[['Data storage', 'Only on this device, in your script manager'], ['Data sharing', 'Nobody'],
+        <table>${[['Data storage', 'Only on this device'], ['Data sharing', 'Nobody'],
           ['Purpose', 'Competitive advantage: your own stock signals and profit totals'], ['Key storage', 'Only on this device, sent only to api.torn.com'],
           ['Key access level', 'Limited']].map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('')}</table>`;
       return;
@@ -280,7 +296,7 @@
       <details ${expanded ? 'open' : ''}><summary>Profits and key</summary>${totals ? `<h3>Flipping, all time</h3><dl>${[['Profit on sales', totals.profits], ['Loss on sales', totals.losses],
         ['Sell fees', totals.fees], ['Net after fees', totals.net_profits]].map(([k, v]) => `<div><dt>${k}</dt><dd>${big(v)}</dd></div>`).join('')}</dl>` : ''}
         ${stocks.length ? bonuses() : ''}
-        ${pdaKey.includes('#') ? '<p><button type="button" data-do="forget">Remove API key</button></p>' : ''}</details>`;
+        ${!inPda ? '<p><button type="button" data-do="forget">Remove API key</button></p>' : ''}</details>`;
   }
 
   function drawStrip(r) {
