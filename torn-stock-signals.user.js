@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Torn Stock Signals
 // @namespace    torn-stock-signals
-// @version      1.4.0
+// @version      1.4.1
 // @description  Shows Buy, Sell or Hold beside each stock. Turns a dollar amount into a share count. It never buys or sells for you.
 // @author       FreakSatsuma
 // @license      MIT
@@ -294,9 +294,11 @@
     .tss-row .track{position:relative;height:12px;margin:0 5px;background:linear-gradient(90deg,#2b5238 20%,transparent 20% 80%,#6a3833 80%),linear-gradient(#666,#666) center/100% 1px no-repeat}
     .tss-row .dot{position:absolute;top:2px;width:8px;height:8px;margin-left:-4px;border-radius:50%;background:currentColor}
     .tss-row .todo{border-left:3px solid;padding:2px 10px;margin:4px 0 6px} .tss-row .todo span{display:block;color:#ddd}
-    .tss-cash{padding:8px 0 4px} .tss-cash label{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px} .tss-cash label[hidden]{display:none} .tss-cash .hold{flex:1 1 150px}
-    .tss-cash input{font:inherit;width:110px;background:#111;border:1px solid #666;color:#ddd;padding:6px}
-    @media ${PHONE}{.tss-cash input{min-height:44px;font-size:16px} .tss button,#tss-panel summary{min-height:44px;min-width:44px} #tss-panel summary{line-height:44px;margin:0} #tss-panel label{min-height:44px} #tss-panel input:not([type=checkbox]),#tss-panel select{min-height:44px;font-size:16px} .tss-row{padding:0 12px}}`;
+    .tss-cash{margin-top:12px;text-align:center} .tss-cash label{display:inline-flex;align-items:center;gap:10px}
+    .tss-cash input{font:inherit;width:100px;height:30px;box-sizing:border-box;padding:0 10px;color:#fff;background:#000;border:1px solid #444;border-radius:5px}
+    .tss-cash p{margin:6px 0 0} .tss-cash p:empty{display:none}
+    [class*='manageContainer_']:has(.tss-cash){height:auto!important;min-height:140px}
+    @media ${PHONE}{.tss button,#tss-panel summary{min-height:44px;min-width:44px} #tss-panel summary{line-height:44px;margin:0} #tss-panel label{min-height:44px} #tss-panel input:not([type=checkbox]),#tss-panel select{min-height:44px;font-size:16px} .tss-row{padding:0 12px}}`;
   document.head.append(css);
 
   const isLocked = (r) => locked.includes(r.id);
@@ -430,11 +432,27 @@
   }
 
   // Dollar amounts to share counts. It only fills in Torn's own box; the player presses Buy or Sell.
-  const BOX = "[class*='stockDropdown_']", cash = document.createElement('div');
-  cash.className = 'tss-cash';
-  cash.innerHTML = [['buy', 'Spend up to'], ['sell', 'Get at least']].map(([side, label]) =>
-    `<label data-side="${side}">${label} <input type="text" autocomplete="off" placeholder="100k" data-cash="${side}"><span class="hold" role="status"></span></label>`).join('');
-  const tornInput = (box, side) => box?.querySelector(`[class*='${side}Block_'] input.input-money:not([type=hidden])`);
+  const BOX = "[class*='stockDropdown_']", cash = {};
+  for (const [side, label] of [['buy', 'Spend up to'], ['sell', 'Get at least']]) {
+    cash[side] = document.createElement('div');
+    cash[side].className = 'tss-cash';
+    cash[side].innerHTML = `<label>${label} <input type="text" autocomplete="off" placeholder="$100k" data-cash="${side}"></label><p role="status"></p>`;
+    cash[side].addEventListener('input', (e) => fillShares(e.target));
+  }
+  const blockOf = (box, side) => box?.querySelector(`[class*='${side}Block_']`);
+  const tornInput = (block) => block?.querySelector('input.input-money:not([type=hidden])');
+
+  // One amount box inside each of Torn's Buy and Sell sections, unless Torn Tools has put its own there.
+  function placeCash(box) {
+    for (const side of ['buy', 'sell']) {
+      const el = cash[side], block = blockOf(box, side);
+      if (!tornInput(block) || block.textContent.includes('TornTools money input')) { el.remove(); continue; }
+      const home = block.querySelector("[class*='manageBlock_']") || block;
+      if (el.parentElement === home) continue;
+      el.querySelector('input').value = el.lastElementChild.textContent = '';
+      home.append(el);
+    }
+  }
 
   // Torn's own row can be newer than our last refresh.
   function priceOf(row, r) {
@@ -443,8 +461,8 @@
   }
 
   function fillShares(input) {
-    const strip = input.closest('.tss-row'), box = strip.previousElementSibling, row = box?.previousElementSibling;
-    const side = input.dataset.cash, note = input.nextElementSibling, r = row?.matches(ROW) && stockOf(row), target = tornInput(box, side);
+    const box = input.closest(BOX), row = box?.previousElementSibling, side = input.dataset.cash;
+    const r = row?.matches(ROW) && stockOf(row), target = tornInput(blockOf(box, side));
     if (!r || !target) return;
     const money = parseMoney(input.value), price = priceOf(row, r);
     let n = money === null ? 0 : sharesFor(side, money, price);
@@ -453,9 +471,9 @@
     // React ignores a plain .value change, so use the browser's own setter and announce it.
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(target, n ? String(n) : '');
     target.dispatchEvent(new Event('input', { bubbles: true }));
-    const worth = usd(n * price * (side === 'sell' ? 1 - FEE : 1), { maximumFractionDigits: 0 });
-    note.textContent = !input.value.trim() ? '' : money === null ? 'Type an amount like 100k or 2.5m.' : !n ? 'Less than one share.'
-      : `${short ? 'All your shares: ' : ''}${n.toLocaleString('en-US')} share${n === 1 ? '' : 's'}, about ${worth}${side === 'sell' ? ' after the fee' : ''}`;
+    // Torn already shows the share count and its value, so only speak up when something needs explaining.
+    cash[side].lastElementChild.textContent = !input.value.trim() ? '' : money === null ? 'Type an amount like 100k or 2.5m.'
+      : !n ? 'Less than one share.' : short ? "That's all your shares." : '';
   }
 
   // Torn redraws its list whenever it likes, so put anything missing back.
@@ -471,13 +489,7 @@
       // Torn's buy/sell box must stay directly under its row: Torn Tools looks for it there.
       const next = row.nextElementSibling === strip ? strip.nextElementSibling : row.nextElementSibling, box = next?.matches(BOX) ? next : null;
       if ((box || row).nextElementSibling !== strip) (box || row).after(strip);
-      const buy = tornInput(box, 'buy'), sell = tornInput(box, 'sell');
-      if (!buy && !sell) { if (cash.parentElement === strip) cash.remove(); }
-      else if (cash.parentElement !== strip) {
-        for (const label of cash.children) { label.children[0].value = ''; label.children[1].textContent = ''; }
-        strip.prepend(cash);
-      }
-      if (cash.parentElement === strip) { cash.children[0].hidden = !buy; cash.children[1].hidden = !sell || !r.shares; }
+      if (box) placeCash(box);
       // Keep a stock visible while its bonus is ready or Torn's buy/sell box is open below it.
       const hide = hideLocked && isLocked(r) && !r.perk?.ready && !box;
       row.toggleAttribute('data-tss-hidden', hide);
@@ -530,7 +542,6 @@
     update();
   });
   panel.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.type === 'password') e.target.parentElement.querySelector('button').click(); });
-  cash.addEventListener('input', (e) => fillShares(e.target));
   document.addEventListener('click', (e) => {
     const strip = e.target.closest('.tss-row');
     if (strip) return onClick(e);

@@ -7,7 +7,7 @@ A userscript for [Torn](https://www.torn.com) that shows Buy, Sell or Hold under
 - One line at the top saying what to do, such as "Sell ABC. Buy DEF or GHI."
 - A strip under each stock with its signal and where the price sits in its 30-day range.
 - Advice when you open a stock: how many shares to sell, what you'd get, and any bonus you'd lose.
-- Amount boxes under Torn's buy and sell panel. Type 100k and it fills in the number of shares; you still press Buy or Sell. Selling is rounded up, so you get at least that much after the fee.
+- An amount box in each of Torn's Buy and Sell sections, left out if Torn Tools already adds one. Type 100k and it fills in the number of shares; you still press Buy or Sell. Selling is rounded up, so you get at least that much after the fee.
 - A Lock link, for stocks you keep for their bonus. Locked stocks get no signals.
 - Settings to change or remove your API key, hide locked stocks from Torn's list, set the minimum profit for Sell, and add bonuses you collected before installing.
 - Your all-time flipping profit, losses and fees, with bonus income listed separately.
