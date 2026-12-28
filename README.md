@@ -32,7 +32,7 @@ The first load takes about a minute while it fetches a year of prices. After tha
 
 ### Torn PDA
 
-Add the script in PDA's userscript settings. It uses the API key already set in PDA, so there's nothing to paste. It has been tested with PDA's script handler, but not yet in the app itself.
+Add the script in PDA's userscript settings. It uses the API key already set in PDA, so there's nothing to paste. It runs in the PDA app on Android; iPhone hasn't been tested.
 
 ## Your API key and data
 
